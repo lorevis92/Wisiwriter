@@ -39,33 +39,44 @@ const suggestions = {
 
 const chapterSummary = str("Riassunto aggiornato dell'intero capitolo in 2-4 frasi")
 
-function processSchema(withReplaces) {
-  const blockProps = withReplaces
-    ? { replaces: { type: ['string', 'null'], description: "Id del blocco esistente che sostituisce, o null se è nuovo" }, ...blockFields }
-    : blockFields
-  return {
-    type: 'object',
-    properties: {
-      blocks: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: blockProps,
-          required: Object.keys(blockProps),
-          additionalProperties: false,
-        },
+function processSchema(extraBlockProps = {}, extraProps = {}) {
+  const blockProps = { ...extraBlockProps, ...blockFields }
+  const properties = {
+    blocks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: blockProps,
+        required: Object.keys(blockProps),
+        additionalProperties: false,
       },
-      suggestions,
-      memory_additions: memoryAdditions,
-      chapter_summary: chapterSummary,
     },
-    required: ['blocks', 'suggestions', 'memory_additions', 'chapter_summary'],
-    additionalProperties: false,
+    ...extraProps,
+    suggestions,
+    memory_additions: memoryAdditions,
+    chapter_summary: chapterSummary,
   }
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
 }
 
-export const PROCESS_NEW_SCHEMA = processSchema(false)
-export const PROCESS_REPROCESS_SCHEMA = processSchema(true)
+export const PROCESS_NEW_SCHEMA = processSchema()
+
+export const PROCESS_EDIT_SCHEMA = processSchema(
+  {
+    replaces: { type: ['string', 'null'], description: 'Id del blocco esistente che questa versione sostituisce, o null se è un blocco nuovo' },
+    after: {
+      type: ['string', 'null'],
+      description: 'Solo per i blocchi nuovi: id del blocco (o "new:N") dopo il quale inserirlo, "start" per metterlo all\'inizio. Per le sostituzioni null',
+    },
+  },
+  {
+    removed_block_ids: {
+      type: 'array',
+      description: "Id dei blocchi il cui contenuto è stato eliminato dall'originale. Di solito vuoto",
+      items: { type: 'string' },
+    },
+  }
+)
 
 export const REVISE_SCHEMA = {
   type: 'object',

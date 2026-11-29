@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import * as db from '../lib/db'
 import * as act from '../lib/actions'
 import { fmtDate } from '../lib/format'
-import Composer from '../components/Composer'
-import SessionItem from '../components/SessionItem'
+import OriginalEditor from '../components/OriginalEditor'
 import BlockCard from '../components/BlockCard'
 import { EditBlockModal, VersionsModal } from '../components/Modals'
 import Busy from '../components/Busy'
@@ -45,6 +44,8 @@ export default function Chapter() {
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState('')
   const [showSummary, setShowSummary] = useState(false)
+  const [notice, setNotice] = useState('')
+  const leavingRef = useRef(false) // capitolo eliminato: si esce senza chiedere
 
   const reload = useCallback(() => db.loadChapter(id).then(setData).catch(e => setError(e.message)), [id])
   useEffect(() => { reload() }, [reload])
@@ -105,34 +106,18 @@ export default function Chapter() {
   const memorySugg = suggestions.filter(s => s.kind === 'memory')
   const blockNum = bid => blocks.findIndex(b => b.id === bid) + 1
   const view = tab || (blocks.length ? 'review' : 'write')
+  const original = sessions[0]
+  const needsMigration = sessions.length > 1 || (!!original && !('processed_text' in original))
 
-  // Prima salva l'originale (così non si perde mai), poi eventualmente rielabora
-  const onSaveSession = async (text, type, process) => {
-    let s
-    try {
-      s = await db.createSession(chapter.id, text, type)
-    } catch (e) {
-      setError(e.message)
-      return false
-    }
-    if (process) {
-      chooseTab('review')
-      run('L’AI sta rielaborando…', () => act.processSession(chapter.id, s.id))
-    } else {
-      reload()
-    }
-    return true
-  }
-
-  const onProcess = s =>
-    run('L’AI sta rielaborando…', () =>
-      s.processed_at ? act.reprocessSession(chapter.id, s.id) : act.processSession(chapter.id, s.id)
-    )
-
-  const onDeleteSession = s => {
-    const n = blocks.filter(b => b.session_id === s.id).length
-    if (!window.confirm(`Eliminare questo originale?${n ? ` I ${n} mini-capitoli nati da qui restano.` : ''}`)) return
-    run('Elimino…', () => db.deleteSession(s.id))
+  // L'editor ha già salvato: qui si confronta con l'ultima rielaborazione e si chiama l'AI solo se serve
+  const reprocess = async () => {
+    setNotice('')
+    let mode
+    const ok = await run('L’AI sta rielaborando…', async () => { mode = await act.processOriginal(chapter.id) })
+    if (!ok) return
+    if (mode === 'none') setNotice("Nessuna differenza dall'ultima rielaborazione: l'AI non è stata chiamata.")
+    else if (mode === 'empty') setNotice("Il testo è vuoto: scrivi qualcosa prima di rielaborare.")
+    else chooseTab('review')
   }
 
   const actions = {
@@ -162,8 +147,9 @@ export default function Chapter() {
   }
 
   const removeChapter = async () => {
-    if (!window.confirm(`Eliminare il capitolo "${chapter.title}" con tutti gli originali e i mini-capitoli?`)) return
+    if (!window.confirm(`Eliminare il capitolo "${chapter.title}" con l'originale e i mini-capitoli?`)) return
     await db.deleteChapter(chapter.id)
+    leavingRef.current = true
     navigate(`/libro/${bookId}`)
   }
 
@@ -205,18 +191,13 @@ export default function Chapter() {
       <div className="split" data-view={view}>
         <section className="col-original">
           <div className="label" style={{ marginBottom: 10 }}>Il tuo originale</div>
-          {sessions.length === 0 && <p className="muted" style={{ fontSize: 14 }}>Ancora niente. Scrivi qui sotto o registra.</p>}
-          {sessions.length > 0 && (
-            <div className="sessions-list">
-              {sessions.map((s, i) => (
-                <SessionItem key={s.id + (s.original_updated_at || '')} session={s} index={i} disabled={!!busy}
-                  blockCount={blocks.filter(b => b.session_id === s.id).length}
-                  onSaveText={(sid, text) => run('Salvo l’originale…', () => db.updateSessionText(sid, text))}
-                  onProcess={onProcess} onDelete={onDeleteSession} />
-              ))}
-            </div>
+          {notice && <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>{notice}</p>}
+          {needsMigration ? (
+            <p className="error">Prima di continuare esegui supabase/migrations/003_single_original.sql nell'SQL Editor di Supabase, poi ricarica la pagina.</p>
+          ) : (
+            <OriginalEditor key={chapter.id} chapterId={chapter.id} session={original} disabled={!!busy}
+              onSaved={() => { setNotice(''); return reload() }} onProcess={reprocess} leavingRef={leavingRef} />
           )}
-          <Composer onSave={onSaveSession} disabled={!!busy} />
         </section>
 
         <section className="col-book">
@@ -264,7 +245,7 @@ export default function Chapter() {
           {blocks.length === 0 ? (
             <div className="card empty">
               <h2 className="serif" style={{ fontWeight: 400 }}>Qui nasce il capitolo</h2>
-              <p className="muted">Scrivi o registra la tua giornata nella tab "Scrivi", poi premi "Salva e rielabora". L'AI la divide in mini-capitoli con titolo e frase finale.</p>
+              <p className="muted">Scrivi o registra la tua giornata nella tab "Scrivi", poi premi "Rielabora". L'AI la divide in mini-capitoli con titolo e frase finale.</p>
             </div>
           ) : (
             <>

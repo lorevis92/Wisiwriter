@@ -75,7 +75,7 @@ export default function Home() {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="chapter-name">{c.title}</div>
                 <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-                  {c.sessionCount} {c.sessionCount === 1 ? 'sessione' : 'sessioni'} · {c.blockCount} mini-capitoli
+                  {c.blockCount} mini-capitoli
                 </div>
               </div>
               {c.reviewCount > 0 ? (

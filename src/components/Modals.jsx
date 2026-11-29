@@ -64,3 +64,36 @@ export function VersionsModal({ block, onClose, onRestore }) {
     </div>
   )
 }
+
+export function OriginalVersionsModal({ versions, current, onClose, onRestore }) {
+  const [open, setOpen] = useState(null)
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal" style={{ maxWidth: 760 }} onClick={e => e.stopPropagation()}>
+        <h3>Versioni dell'originale</h3>
+        {versions.length === 0 && <p className="muted">Nessuna versione salvata.</p>}
+        {versions.map((v, i) => {
+          const isCurrent = i === 0 && v.text === current
+          const full = open === v.id
+          return (
+            <div key={v.id} className={`version ${isCurrent ? 'current' : ''}`}>
+              <div className="row" style={{ marginBottom: 6, flexWrap: 'wrap' }}>
+                <strong className="mono" style={{ fontSize: 13 }}>{fmtDateTime(v.created_at)}</strong>
+                <span className="muted" style={{ fontSize: 12 }}>{(v.text.match(/\S+/g) || []).length} parole</span>
+                <span className="spacer" />
+                <button className="btn btn-sm btn-ghost" onClick={() => setOpen(full ? null : v.id)}>{full ? 'Chiudi testo' : 'Vedi'}</button>
+                {isCurrent ? <span className="badge badge-red">Attuale</span> : <button className="btn btn-sm" onClick={() => onRestore(v)}>Ripristina</button>}
+              </div>
+              <div className="muted" style={{ fontSize: 14, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                {full || v.text.length <= 200 ? v.text || '(vuoto)' : v.text.slice(0, 200) + '…'}
+              </div>
+            </div>
+          )
+        })}
+        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+          <button className="btn" onClick={onClose}>Chiudi</button>
+        </div>
+      </div>
+    </div>
+  )
+}

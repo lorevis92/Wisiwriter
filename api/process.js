@@ -1,6 +1,6 @@
 import { callClaude, handle } from './_lib/claude.js'
-import { baseSystem, bookContext, PROCESS_NEW_INSTRUCTIONS, PROCESS_REPROCESS_INSTRUCTIONS } from './_lib/prompts.js'
-import { PROCESS_NEW_SCHEMA, PROCESS_REPROCESS_SCHEMA } from './_lib/schemas.js'
+import { baseSystem, bookContext, PROCESS_NEW_INSTRUCTIONS, PROCESS_EDIT_INSTRUCTIONS } from './_lib/prompts.js'
+import { PROCESS_NEW_SCHEMA, PROCESS_EDIT_SCHEMA } from './_lib/schemas.js'
 
 const MAX_WORDS_PER_PART = 1500
 const MAX_TOKENS = 32000
@@ -54,10 +54,7 @@ function splitText(text, maxWords = MAX_WORDS_PER_PART) {
   return parts
 }
 
-const fmtUpdateBlock = x =>
-  `<blocco id="${x.id}" stato="${x.status === 'approved' ? 'approvato' : 'bozza'}">\n<titolo>${x.title}</titolo>\n<testo>\n${x.body}\n</testo>\n<frase_finale>${x.closing_line}</frase_finale>\n</blocco>`
-
-function partNote(i, n, offset, reprocess) {
+function partNote(i, n, offset) {
   if (n === 1) return ''
   return `
 
@@ -65,21 +62,39 @@ NOTA SULLE PARTI (questa indicazione prevale su quelle sopra riguardo agli id "n
 Il testo originale è lungo ed è stato diviso in ${n} parti: questa è la parte ${i + 1} di ${n}. Rielabora SOLO questa parte.
 I blocchi con id "new:K" nel capitolo attuale sono quelli già creati dalle parti precedenti di questo stesso testo: sono contesto, proseguili senza ripeterli e non riscriverli.
 Per i blocchi che crei ora usa gli id a partire da "new:${offset}" (il primo blocco di questa risposta è "new:${offset}", il secondo "new:${offset + 1}", ecc.).
-In "chapter_summary" riassumi tutto il capitolo fin qui, compresi i blocchi delle parti precedenti e quelli di questa parte.${
-    reprocess && i < n - 1
-      ? '\nIn blocchi_da_aggiornare possono esserci anche blocchi che corrispondono alle parti successive del testo: sostituisci solo quelli che corrispondono a questa parte, gli altri verranno gestiti nelle parti successive.'
-      : ''
-  }`
+In "chapter_summary" riassumi tutto il capitolo fin qui, compresi i blocchi delle parti precedenti e quelli di questa parte.`
 }
 
-// Body: { bookTitle, mode: 'new'|'reprocess', styleGuide, bookMemory, previousChapters, chapter, blocks, sessionText, sessionBlockIds }
+// Modalità 'edit': l'originale è stato modificato, si aggiornano solo i blocchi toccati.
+// Una sola chiamata: in uscita ci sono solo i blocchi cambiati.
+async function processEdit(b) {
+  const user = `${bookContext(b)}
+
+<originale_con_modifiche>
+${b.annotatedText}
+</originale_con_modifiche>
+
+${PROCESS_EDIT_INSTRUCTIONS}`
+  const { result: out } = await callClaude({
+    system: baseSystem(b.styleGuide, b.bookTitle),
+    user,
+    schema: PROCESS_EDIT_SCHEMA,
+    maxTokens: MAX_TOKENS,
+  })
+  return {
+    blocks: out.blocks || [],
+    removed_block_ids: out.removed_block_ids || [],
+    suggestions: out.suggestions || [],
+    memory_additions: out.memory_additions || [],
+    chapter_summary: out.chapter_summary || '',
+  }
+}
+
+// Body: { bookTitle, mode: 'new'|'edit', styleGuide, bookMemory, previousChapters, chapter, blocks, sessionText (new), annotatedText (edit) }
 export async function POST(request) {
   return handle(async () => {
     const b = await request.json()
-    const reprocess = b.mode === 'reprocess'
-    const sessionIds = new Set(b.sessionBlockIds || [])
-    const otherBlocks = reprocess ? b.blocks.filter(x => !sessionIds.has(x.id)) : b.blocks
-    let pendingSessionBlocks = reprocess ? b.blocks.filter(x => sessionIds.has(x.id)) : []
+    if (b.mode === 'edit') return processEdit(b)
 
     const parts = splitText(b.sessionText || '')
     const blocks = []
@@ -93,18 +108,15 @@ export async function POST(request) {
       const produced = blocks.map((x, k) => ({ id: `new:${k}`, status: 'draft', title: x.title, body: x.body, closing_line: x.closing_line }))
       const chapter = chapterSummary ? { ...b.chapter, summary: chapterSummary } : b.chapter
 
-      let user = bookContext({ ...b, chapter, blocks: [...otherBlocks, ...produced] }) + '\n\n'
-      if (reprocess) {
-        user += `<blocchi_da_aggiornare>\n${pendingSessionBlocks.length ? pendingSessionBlocks.map(fmtUpdateBlock).join('\n\n') : '(nessuno rimasto)'}\n</blocchi_da_aggiornare>\n\n<originale_aggiornato>\n${parts[i]}\n</originale_aggiornato>\n\n${PROCESS_REPROCESS_INSTRUCTIONS}`
-      } else {
-        user += `<nuovo_testo_originale>\n${parts[i]}\n</nuovo_testo_originale>\n\n${PROCESS_NEW_INSTRUCTIONS}`
-      }
-      user += partNote(i, parts.length, offset, reprocess)
+      const user =
+        bookContext({ ...b, chapter, blocks: [...b.blocks, ...produced] }) +
+        `\n\n<nuovo_testo_originale>\n${parts[i]}\n</nuovo_testo_originale>\n\n${PROCESS_NEW_INSTRUCTIONS}` +
+        partNote(i, parts.length, offset)
 
       const { result: out, stop_reason } = await callClaude({
         system: baseSystem(b.styleGuide, b.bookTitle),
         user,
-        schema: reprocess ? PROCESS_REPROCESS_SCHEMA : PROCESS_NEW_SCHEMA,
+        schema: PROCESS_NEW_SCHEMA,
         maxTokens: MAX_TOKENS,
       })
 
@@ -118,11 +130,6 @@ export async function POST(request) {
       suggestions.push(...(out.suggestions || []))
       memoryAdditions.push(...(out.memory_additions || []))
       if (out.chapter_summary) chapterSummary = out.chapter_summary
-
-      if (reprocess) {
-        const replacedNow = new Set(partBlocks.map(x => x.replaces).filter(Boolean))
-        pendingSessionBlocks = pendingSessionBlocks.filter(x => !replacedNow.has(x.id))
-      }
     }
 
     return {

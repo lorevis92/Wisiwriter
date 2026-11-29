@@ -24,14 +24,23 @@ create table if not exists wisiwriter_chapters (
   created_at timestamptz not null default now()
 );
 
--- Sessioni = ogni volta che scrivi/detti dentro un capitolo (il tuo originale, modificabile)
+-- Originale = un solo documento per capitolo (una riga per capitolo, modificabile)
 create table if not exists wisiwriter_sessions (
   id uuid primary key default gen_random_uuid(),
   chapter_id uuid not null references wisiwriter_chapters(id) on delete cascade,
   original_text text not null,
+  processed_text text,                               -- testo al momento dell'ultima rielaborazione
   input_type text not null default 'text',          -- 'text' | 'voice' | 'mixed'
   processed_at timestamptz,                          -- ultima rielaborazione AI
   original_updated_at timestamptz,                   -- ultima modifica dell'originale
+  created_at timestamptz not null default now()
+);
+
+-- Cronologia dell'originale: una versione completa a ogni salvataggio
+create table if not exists wisiwriter_original_versions (
+  id uuid primary key default gen_random_uuid(),
+  chapter_id uuid not null references wisiwriter_chapters(id) on delete cascade,
+  text text not null default '',
   created_at timestamptz not null default now()
 );
 
@@ -110,7 +119,8 @@ create table if not exists wisiwriter_block_translations (
 );
 
 create index if not exists idx_wisiwriter_chapters_book on wisiwriter_chapters(book_id);
-create index if not exists idx_wisiwriter_sessions_chapter on wisiwriter_sessions(chapter_id);
+create unique index if not exists idx_wisiwriter_sessions_one_per_chapter on wisiwriter_sessions(chapter_id);
+create index if not exists idx_wisiwriter_original_versions_chapter on wisiwriter_original_versions(chapter_id);
 create index if not exists idx_wisiwriter_blocks_chapter on wisiwriter_blocks(chapter_id);
 create index if not exists idx_wisiwriter_block_versions_block on wisiwriter_block_versions(block_id);
 create index if not exists idx_wisiwriter_block_notes_block on wisiwriter_block_notes(block_id);
@@ -120,7 +130,7 @@ create index if not exists idx_wisiwriter_suggestions_chapter on wisiwriter_sugg
 do $$
 declare t text;
 begin
-  foreach t in array array['wisiwriter_books','wisiwriter_chapters','wisiwriter_sessions','wisiwriter_blocks','wisiwriter_block_versions','wisiwriter_block_notes','wisiwriter_suggestions','wisiwriter_book_memory','wisiwriter_block_translations'] loop
+  foreach t in array array['wisiwriter_books','wisiwriter_chapters','wisiwriter_sessions','wisiwriter_original_versions','wisiwriter_blocks','wisiwriter_block_versions','wisiwriter_block_notes','wisiwriter_suggestions','wisiwriter_book_memory','wisiwriter_block_translations'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists "anon_all" on %I', t);
     execute format('create policy "anon_all" on %I for all to anon, authenticated using (true) with check (true)', t);

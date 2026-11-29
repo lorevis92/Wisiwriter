@@ -1,5 +1,6 @@
 import * as db from './db'
 import { aiProcess, aiRevise, aiMerge } from './ai'
+import { planRewrite } from './diff'
 
 // Contesto comune per tutte le chiamate AI
 async function buildContext(chapterId) {
@@ -45,18 +46,10 @@ function suggestionRows(chapterId, suggestions, memoryAdditions, resolveId) {
   return rows
 }
 
-// Nuova sessione → nuovi blocchi
-export async function processSession(chapterId, sessionId) {
-  const { data, payload } = await buildContext(chapterId)
-  const session = data.sessions.find(s => s.id === sessionId)
-  const out = await aiProcess({ ...payload, mode: 'new', sessionText: session.original_text })
+const REMOVED_REASON = "Il contenuto di questo mini-capitolo è stato eliminato dall'originale: tienilo o eliminalo."
 
-  let pos = data.blocks.length ? Math.max(...data.blocks.map(b => b.position)) + 1 : 1
-  const newIds = []
-  for (const blk of out.blocks) {
-    const created = await db.createBlock(chapterId, sessionId, pos++, blk, 'ai')
-    newIds.push(created.id)
-  }
+// Suggerimenti, riassunto e processed_text dopo una rielaborazione
+async function finishRewrite(chapterId, original, data, out, newIds) {
   const validIds = new Set([...data.blocks.map(b => b.id), ...newIds])
   const resolveId = ref => {
     if (typeof ref === 'string' && ref.startsWith('new:')) return newIds[Number(ref.slice(4))]
@@ -64,29 +57,29 @@ export async function processSession(chapterId, sessionId) {
   }
   await db.insertSuggestions(suggestionRows(chapterId, out.suggestions, out.memory_additions, resolveId))
   if (out.chapter_summary) await db.updateChapter(chapterId, { summary: out.chapter_summary })
-  await db.markSessionProcessed(sessionId)
+  await db.markProcessed(original.id, original.original_text)
 }
 
-// Originale modificato → aggiorna i blocchi di quella sessione
-export async function reprocessSession(chapterId, sessionId) {
-  const { data, payload } = await buildContext(chapterId)
-  const session = data.sessions.find(s => s.id === sessionId)
-  const sessionBlocks = data.blocks.filter(b => b.session_id === sessionId)
-  if (!sessionBlocks.length) return processSession(chapterId, sessionId)
+// Solo testo nuovo → nuovi blocchi in fondo
+async function appendBlocks(chapterId, original, data, payload, text) {
+  const out = await aiProcess({ ...payload, mode: 'new', sessionText: text })
+  let pos = data.blocks.length ? Math.max(...data.blocks.map(b => b.position)) + 1 : 1
+  const newIds = []
+  for (const blk of out.blocks) {
+    const created = await db.createBlock(chapterId, original.id, pos++, blk, 'ai')
+    newIds.push(created.id)
+  }
+  await finishRewrite(chapterId, original, data, out, newIds)
+}
 
-  const out = await aiProcess({
-    ...payload,
-    mode: 'reprocess',
-    sessionText: session.original_text,
-    sessionBlockIds: sessionBlocks.map(b => b.id),
-  })
-
-  const byId = new Map(sessionBlocks.map(b => [b.id, b]))
+// Originale modificato → aggiorna solo i blocchi toccati e inserisce i nuovi al loro posto
+async function updateBlocks(chapterId, original, data, payload, annotatedText) {
+  const out = await aiProcess({ ...payload, mode: 'edit', annotatedText })
+  const byId = new Map(data.blocks.map(b => [b.id, b]))
+  const order = data.blocks.map(b => ({ id: b.id, position: b.position }))
   const replaced = new Set()
   const newIds = []
-  let lastPos = Math.max(...sessionBlocks.map(b => b.position))
-  const nextAfter = data.blocks.find(b => b.position > lastPos)
-  const gap = nextAfter ? (nextAfter.position - lastPos) / (out.blocks.length + 1) : 1
+  let previous = null // ultimo blocco aggiornato o creato
 
   for (const blk of out.blocks) {
     const old = blk.replaces && byId.get(blk.replaces)
@@ -96,23 +89,43 @@ export async function reprocessSession(chapterId, sessionId) {
         old.current.title === blk.title && old.current.body === blk.body && old.current.closing_line === blk.closing_line
       if (!same) await db.addVersion(old.id, blk, 'reprocess')
       newIds.push(old.id)
-    } else {
-      lastPos += gap
-      const created = await db.createBlock(chapterId, sessionId, lastPos, blk, 'reprocess')
-      newIds.push(created.id)
+      previous = old.id
+      continue
     }
+    const anchor = blk.after?.startsWith('new:') ? newIds[Number(blk.after.slice(4))] : blk.after
+    let i = anchor === 'start' ? -1 : order.findIndex(x => x.id === anchor)
+    if (anchor !== 'start' && i < 0) {
+      const fallback = order.findIndex(x => x.id === (blk.replaces || previous))
+      i = fallback >= 0 ? fallback : order.length - 1
+    }
+    const before = order[i]?.position
+    const after = order[i + 1]?.position
+    const position =
+      before !== undefined && after !== undefined ? (before + after) / 2
+        : before !== undefined ? before + 1
+          : after !== undefined ? after - 1 : 1
+    const created = await db.createBlock(chapterId, original.id, position, blk, 'reprocess')
+    order.splice(i + 1, 0, { id: created.id, position })
+    newIds.push(created.id)
+    previous = created.id
   }
-  for (const b of sessionBlocks) {
-    if (!replaced.has(b.id)) await db.flagBlock(b.id, "Non corrisponde più all'originale modificato: tienilo o eliminalo.")
+
+  for (const id of out.removed_block_ids || []) {
+    if (byId.has(id) && !replaced.has(id)) await db.flagBlock(id, REMOVED_REASON)
   }
-  const validIds = new Set([...data.blocks.map(b => b.id), ...newIds])
-  const resolveId = ref => {
-    if (typeof ref === 'string' && ref.startsWith('new:')) return newIds[Number(ref.slice(4))]
-    return validIds.has(ref) ? ref : null
-  }
-  await db.insertSuggestions(suggestionRows(chapterId, out.suggestions, out.memory_additions, resolveId))
-  if (out.chapter_summary) await db.updateChapter(chapterId, { summary: out.chapter_summary })
-  await db.markSessionProcessed(sessionId)
+  await finishRewrite(chapterId, original, data, out, newIds)
+}
+
+// "Rielabora": confronta l'originale con quello dell'ultima rielaborazione e fa solo il necessario.
+// Restituisce la modalità usata ('none' e 'empty' non chiamano l'AI).
+export async function processOriginal(chapterId) {
+  const { data, payload } = await buildContext(chapterId)
+  const original = data.sessions[0]
+  const plan = planRewrite(original?.original_text, original?.processed_text, data.blocks.length)
+  if (plan.mode === 'full' || plan.mode === 'append') await appendBlocks(chapterId, original, data, payload, plan.text)
+  else if (plan.mode === 'edit') await updateBlocks(chapterId, original, data, payload, plan.annotatedText)
+  else if (plan.mode === 'none') await db.markProcessed(original.id, original.original_text)
+  return plan.mode
 }
 
 // Applica le note di un blocco

@@ -7,7 +7,7 @@ Scrivi o detti in prosa, l'AI riscrive in mini-capitoli (titolo + frase finale) 
 
 - **Libro** = ha i suoi capitoli, la sua guida di stile e la sua memoria. La home è la lista dei libri.
 - **Capitolo** = un giorno in cui scrivi (il nome lo dai tu, la data diventa il titolo nel libro).
-- **Originale** = ogni volta che scrivi/detti nasce una sessione. È tua, la puoi modificare quando vuoi.
+- **Originale** = un solo documento per capitolo, come in Word: scrivi o detti dove vuoi. Ogni salvataggio resta in cronologia ("Versioni"), e "Rielabora" aggiorna solo ciò che è cambiato.
   Se modifichi un originale già rielaborato compare "Rielabora dalla mia versione".
 - **Mini-capitoli** = li crea l'AI. Rielabora solo il pezzo nuovo, ma legge tutto il capitolo,
   i riassunti dei capitoli precedenti e la Memoria del libro, e propone suggerimenti (unire, spostare, osservazioni)

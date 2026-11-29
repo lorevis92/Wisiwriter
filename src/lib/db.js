@@ -48,17 +48,13 @@ export async function listChapters(bookId) {
     .order('created_at', { ascending: false })
     .then(must)
   const ids = chapters.map(c => c.id)
-  const [sessions, blocks] = ids.length
-    ? await Promise.all([
-        supabase.from('wisiwriter_sessions').select('id, chapter_id').in('chapter_id', ids).then(must),
-        supabase.from('wisiwriter_blocks').select('id, chapter_id, status, needs_review').in('chapter_id', ids).then(must),
-      ])
-    : [[], []]
+  const blocks = ids.length
+    ? await supabase.from('wisiwriter_blocks').select('id, chapter_id, status, needs_review').in('chapter_id', ids).then(must)
+    : []
   return chapters.map(c => {
     const bs = blocks.filter(b => b.chapter_id === c.id)
     return {
       ...c,
-      sessionCount: sessions.filter(s => s.chapter_id === c.id).length,
       blockCount: bs.length,
       approvedCount: bs.filter(b => b.status === 'approved').length,
       reviewCount: bs.filter(b => b.needs_review).length,
@@ -96,14 +92,17 @@ export async function loadChapter(id) {
   return { chapter, sessions, blocks: full, suggestions }
 }
 
-// ---------- Sessioni (originali) ----------
-export const createSession = (chapter_id, original_text, input_type) =>
+// ---------- Originale (una sola riga di wisiwriter_sessions per capitolo) ----------
+export const createOriginal = (chapter_id, original_text, input_type) =>
   supabase.from('wisiwriter_sessions').insert({ chapter_id, original_text, input_type }).select().single().then(must)
-export const updateSessionText = (id, original_text) =>
-  supabase.from('wisiwriter_sessions').update({ original_text, original_updated_at: new Date().toISOString() }).eq('id', id).then(must)
-export const markSessionProcessed = id =>
-  supabase.from('wisiwriter_sessions').update({ processed_at: new Date().toISOString() }).eq('id', id).then(must)
-export const deleteSession = id => supabase.from('wisiwriter_sessions').delete().eq('id', id).then(must)
+export const updateOriginal = (id, original_text, input_type) =>
+  supabase.from('wisiwriter_sessions').update({ original_text, input_type, original_updated_at: new Date().toISOString() }).eq('id', id).then(must)
+export const markProcessed = (id, processed_text) =>
+  supabase.from('wisiwriter_sessions').update({ processed_at: new Date().toISOString(), processed_text }).eq('id', id).then(must)
+export const addOriginalVersion = (chapter_id, text) =>
+  supabase.from('wisiwriter_original_versions').insert({ chapter_id, text }).then(must)
+export const listOriginalVersions = chapter_id =>
+  supabase.from('wisiwriter_original_versions').select('*').eq('chapter_id', chapter_id).order('created_at', { ascending: false }).then(must)
 
 // ---------- Blocchi e versioni ----------
 export async function createBlock(chapter_id, session_id, position, content, source = 'ai') {

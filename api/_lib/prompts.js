@@ -62,17 +62,21 @@ In "chapter_summary" scrivi un riassunto aggiornato dell'intero capitolo (blocch
 
 Restituisci il risultato con lo strumento salva_risultato.`
 
-export const PROCESS_REPROCESS_INSTRUCTIONS = `COMPITO
-Lorenzo ha MODIFICATO un suo testo originale che era già stato rielaborato. Qui sotto trovi l'originale aggiornato e i blocchi che erano stati generati da quella versione precedente (blocchi_da_aggiornare). Rielabora l'originale aggiornato.
+export const PROCESS_EDIT_INSTRUCTIONS = `COMPITO
+Lorenzo ha MODIFICATO il suo originale del capitolo dopo che era già stato rielaborato. Qui sopra hai i mini-capitoli esistenti e l'originale completo aggiornato, con le differenze evidenziate:
+- <modificato>: paragrafi nuovi o cambiati rispetto all'ultima rielaborazione
+- <rimosso>: com'era un paragrafo che ora non c'è più (non fa parte del testo attuale)
+- tutto il resto è invariato
+Un paragrafo corretto compare di solito come <rimosso> seguito da <modificato>: è una modifica, non un'eliminazione. Un testo spostato non è né nuovo né eliminato. Un paragrafo <modificato> può essere già in parte raccontato in un mini-capitolo: in quel caso aggiorna quello, non crearne un doppione.
 
 Regole:
-- Per ogni blocco che produci indica in "replaces" l'id del blocco esistente che sostituisce, oppure null se è un blocco nuovo.
-- Mantieni la stessa suddivisione dei blocchi esistenti quando ha ancora senso; cambia solo dove la modifica di Lorenzo lo richiede.
-- Se un blocco esistente approvato non è toccato dalle modifiche, riproponilo identico.
-- Un blocco esistente che non sostituisci con nulla verrà segnalato a Lorenzo come "non corrisponde più all'originale".
-- Gli altri blocchi del capitolo sono contesto: non riscriverli.
+- Restituisci in "blocks" SOLO i mini-capitoli toccati dalle modifiche e quelli nuovi. Quelli non toccati non vanno restituiti, né citati altrove.
+- Per aggiornare un mini-capitolo esistente metti il suo id in "replaces" (e null in "after"). Cambia solo quello che le modifiche richiedono, il resto lascialo com'è, anche se il blocco è approvato.
+- Per un mini-capitolo nuovo metti null in "replaces" e in "after" l'id del blocco dopo il quale va inserito ("start" se va all'inizio, "new:N" se va dopo un altro blocco nuovo), seguendo l'ordine dell'originale.
+- In "removed_block_ids" metti SOLO gli id dei blocchi il cui contenuto è stato eliminato dall'originale e non compare più. Se ne è stata tolta solo una parte, aggiorna il blocco con "replaces".
+- Se le modifiche non richiedono di cambiare nulla (es. un refuso), "blocks" e "removed_block_ids" restano vuoti.
 
-Suggerimenti strutturali, memory_additions e chapter_summary come sempre (vedi lo strumento salva_risultato). Per i blocchi nuovi usa "new:N" dove N è l'indice nell'array "blocks".
+Suggerimenti strutturali e memory_additions solo se riguardano le modifiche. In "chapter_summary" il riassunto aggiornato dell'intero capitolo. Nei suggerimenti "new:N" indica l'elemento N dell'array "blocks".
 
 Restituisci il risultato con lo strumento salva_risultato.`
 
