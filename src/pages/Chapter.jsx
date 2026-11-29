@@ -11,6 +11,27 @@ import Busy from '../components/Busy'
 
 const KIND = { merge: 'Unire', move: 'Spostare', note: 'Osservazione' }
 
+const TABS = [
+  { key: 'write', label: 'Scrivi' },
+  { key: 'review', label: 'Revisiona' },
+  { key: 'split', label: 'Affiancate' },
+]
+const tabKey = chapterId => `wisiwriter:tab:${chapterId}`
+const readTab = chapterId => {
+  try {
+    const v = localStorage.getItem(tabKey(chapterId))
+    return TABS.some(t => t.key === v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+const FullscreenIcon = ({ exit }) => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+    <path d={exit ? 'M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4' : 'M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4'} />
+  </svg>
+)
+
 export default function Chapter() {
   const { bookId, id } = useParams()
   const navigate = useNavigate()
@@ -19,13 +40,48 @@ export default function Chapter() {
   const [busy, setBusy] = useState('')
   const [editing, setEditing] = useState(null)
   const [versions, setVersions] = useState(null)
-  const [view, setView] = useState('book')
+  const [tab, setTab] = useState(() => readTab(id))
+  const [focus, setFocus] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState('')
   const [showSummary, setShowSummary] = useState(false)
 
   const reload = useCallback(() => db.loadChapter(id).then(setData).catch(e => setError(e.message)), [id])
   useEffect(() => { reload() }, [reload])
+
+  // Senza una scelta salvata: "Scrivi" se non ci sono mini-capitoli, altrimenti "Revisiona" (deciso al primo caricamento)
+  useEffect(() => {
+    if (data && !tab) setTab(data.blocks.length ? 'review' : 'write')
+  }, [data, tab])
+
+  const chooseTab = key => {
+    setTab(key)
+    try { localStorage.setItem(tabKey(id), key) } catch { /* memoria del browser non disponibile */ }
+  }
+
+  // Schermo intero: la classe su <html> nasconde navbar, footer e intestazione.
+  // Va a tutto schermo l'intera pagina, così finestre e avvisi restano visibili.
+  useEffect(() => {
+    if (!focus) return
+    const root = document.documentElement
+    const onChange = () => !document.fullscreenElement && setFocus(false)
+    const onKey = e => e.key === 'Escape' && setFocus(false)
+    root.classList.add('focus-mode')
+    document.addEventListener('fullscreenchange', onChange)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      root.classList.remove('focus-mode')
+      document.removeEventListener('fullscreenchange', onChange)
+      document.removeEventListener('keydown', onKey)
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    }
+  }, [focus])
+
+  const toggleFocus = () => {
+    // se il browser non supporta la Fullscreen API resta comunque la vista pulita
+    if (!focus) document.documentElement.requestFullscreen?.().catch(() => {})
+    setFocus(!focus)
+  }
 
   // esegue un'azione con messaggio di attesa, gestione errori e ricarica
   const run = async (msg, fn) => {
@@ -48,6 +104,7 @@ export default function Chapter() {
   const structural = suggestions.filter(s => s.kind !== 'memory')
   const memorySugg = suggestions.filter(s => s.kind === 'memory')
   const blockNum = bid => blocks.findIndex(b => b.id === bid) + 1
+  const view = tab || (blocks.length ? 'review' : 'write')
 
   // Prima salva l'originale (così non si perde mai), poi eventualmente rielabora
   const onSaveSession = async (text, type, process) => {
@@ -59,7 +116,7 @@ export default function Chapter() {
       return false
     }
     if (process) {
-      setView('book')
+      chooseTab('review')
       run('L’AI sta rielaborando…', () => act.processSession(chapter.id, s.id))
     } else {
       reload()
@@ -127,24 +184,38 @@ export default function Chapter() {
         {chapter.summary && <button className="btn btn-ghost btn-sm" onClick={() => setShowSummary(!showSummary)}>{showSummary ? 'Nascondi riassunto' : 'Riassunto'}</button>}
         <button className="btn btn-ghost btn-sm" onClick={removeChapter}>Elimina capitolo</button>
       </div>
-      {showSummary && <div className="card serif muted" style={{ marginBottom: 20, padding: 16 }}>{chapter.summary}</div>}
+      {showSummary && <div className="card serif muted chapter-summary" style={{ marginBottom: 20, padding: 16 }}>{chapter.summary}</div>}
       {error && <p className="error" style={{ marginBottom: 16 }}>{error}</p>}
 
-      <div className="mobile-switch tabs" style={{ marginLeft: 0 }}>
-        <button className={`tab ${view === 'original' ? 'active' : ''}`} style={{ border: 'none', flex: 1 }} onClick={() => setView('original')}>Il tuo originale</button>
-        <button className={`tab ${view === 'book' ? 'active' : ''}`} style={{ border: 'none', flex: 1 }} onClick={() => setView('book')}>Versione AI</button>
+      <div className="view-bar">
+        <div className="tabs" role="tablist">
+          {TABS.map(t => (
+            <button key={t.key} type="button" role="tab" aria-selected={view === t.key}
+              className={`tab ${view === t.key ? 'active' : ''}`} onClick={() => chooseTab(t.key)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="btn btn-sm" onClick={toggleFocus}>
+          <FullscreenIcon exit={focus} />
+          {focus ? 'Esci' : 'Schermo intero'}
+        </button>
       </div>
 
       <div className="split" data-view={view}>
         <section className="col-original">
           <div className="label" style={{ marginBottom: 10 }}>Il tuo originale</div>
           {sessions.length === 0 && <p className="muted" style={{ fontSize: 14 }}>Ancora niente. Scrivi qui sotto o registra.</p>}
-          {sessions.map((s, i) => (
-            <SessionItem key={s.id + (s.original_updated_at || '')} session={s} index={i} disabled={!!busy}
-              blockCount={blocks.filter(b => b.session_id === s.id).length}
-              onSaveText={(sid, text) => run('Salvo l’originale…', () => db.updateSessionText(sid, text))}
-              onProcess={onProcess} onDelete={onDeleteSession} />
-          ))}
+          {sessions.length > 0 && (
+            <div className="sessions-list">
+              {sessions.map((s, i) => (
+                <SessionItem key={s.id + (s.original_updated_at || '')} session={s} index={i} disabled={!!busy}
+                  blockCount={blocks.filter(b => b.session_id === s.id).length}
+                  onSaveText={(sid, text) => run('Salvo l’originale…', () => db.updateSessionText(sid, text))}
+                  onProcess={onProcess} onDelete={onDeleteSession} />
+              ))}
+            </div>
+          )}
           <Composer onSave={onSaveSession} disabled={!!busy} />
         </section>
 
@@ -193,7 +264,7 @@ export default function Chapter() {
           {blocks.length === 0 ? (
             <div className="card empty">
               <h2 className="serif" style={{ fontWeight: 400 }}>Qui nasce il capitolo</h2>
-              <p className="muted">Scrivi o registra la tua giornata a sinistra, poi premi "Salva e rielabora". L'AI la divide in mini-capitoli con titolo e frase finale.</p>
+              <p className="muted">Scrivi o registra la tua giornata nella tab "Scrivi", poi premi "Salva e rielabora". L'AI la divide in mini-capitoli con titolo e frase finale.</p>
             </div>
           ) : (
             <>

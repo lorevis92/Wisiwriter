@@ -100,13 +100,41 @@ textarea, input { font-family: inherit; font-size: 15px; color: var(--text); }
 .chapter-head h1 { font-family: var(--serif); font-weight: 400; font-size: 26px; margin: 0; }
 .split { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.4fr); gap: 24px; align-items: start; }
 .col-original { position: sticky; top: 72px; max-height: calc(100vh - 92px); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 16px; }
-.mobile-switch { display: none; }
 @media (max-width: 900px) {
   .split { grid-template-columns: 1fr; }
   .col-original { position: static; max-height: none; }
-  .mobile-switch { display: flex; margin-bottom: 16px; }
-  .split[data-view="book"] .col-original { display: none; }
-  .split[data-view="original"] .col-book { display: none; }
+}
+
+/* Barra delle tab del capitolo */
+.view-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+.view-bar .tabs { margin-left: 0; }
+button.tab { border: none; background: transparent; }
+@media (max-width: 640px) {
+  .view-bar .btn { margin-left: auto; }
+}
+
+/* Tab "Scrivi": originale a tutta larghezza, testo centrato */
+.split[data-view="write"] { grid-template-columns: minmax(0, 1fr); }
+.split[data-view="write"] .col-book { display: none; }
+.split[data-view="write"] .col-original { position: static; max-height: none; overflow: visible; background: none; border: none; padding: 0; display: flex; flex-direction: column; min-height: calc(100vh - 220px); }
+.split[data-view="write"] .col-original > * { width: 100%; max-width: 800px; margin-left: auto; margin-right: auto; }
+.split[data-view="write"] .sessions-list { max-height: 18vh; overflow: auto; flex: none; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0 16px; margin-bottom: 16px; }
+.split[data-view="write"] .sessions-list:has(textarea) { max-height: 60vh; }
+.split[data-view="write"] .composer { display: flex; flex-direction: column; flex: 1 0 400px; border-top: none; margin-top: 0; padding-top: 0; }
+.split[data-view="write"] .composer .textarea { flex: 1; resize: none; font-size: 17px; line-height: 1.75; padding: 18px 20px; }
+
+/* Tab "Revisiona": pagina di libro */
+.split[data-view="review"] { grid-template-columns: minmax(0, 1fr); }
+.split[data-view="review"] .col-original { display: none; }
+.split[data-view="review"] .col-book { width: 100%; max-width: 760px; justify-self: center; }
+
+/* Schermo intero */
+html.focus-mode .nav, html.focus-mode .footer, html.focus-mode .chapter-head, html.focus-mode .chapter-summary { display: none; }
+html.focus-mode .main { padding-top: 0; }
+html.focus-mode .view-bar { position: sticky; top: 0; z-index: 15; background: var(--bg); padding: 12px 0; margin-bottom: 8px; }
+html.focus-mode .split[data-view="write"] .col-original { min-height: calc(100vh - 96px); }
+@media (min-width: 901px) {
+  html.focus-mode .split[data-view="split"] .col-original { top: 64px; max-height: calc(100vh - 80px); }
 }
 
 .session { border-top: 1px solid var(--border); padding: 12px 0; }
